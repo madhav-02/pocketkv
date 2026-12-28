@@ -1,6 +1,7 @@
 package resp
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"strings"
@@ -65,6 +66,10 @@ func TestReadBadInput(t *testing.T) {
 		"*1\r\n$-1\r\n",
 		"*1\r\n$3\r\nGETxx",
 		"*" + strings.Repeat("1", 10000),
+		"*1048577\r\n",
+		"*1\r\n$67108865\r\n",
+		"*1\r\n$9223372036854775807\r\n",
+		"*2\r\n$1\r\na\r\n$67108864\r\n",
 	}
 	for _, in := range inputs {
 		_, err := NewReader(strings.NewReader(in)).ReadCommand()
@@ -72,4 +77,39 @@ func TestReadBadInput(t *testing.T) {
 			t.Errorf("%.20q: got %v", in, err)
 		}
 	}
+}
+
+func FuzzReadCommand(f *testing.F) {
+	f.Add([]byte("*2\r\n$3\r\nGET\r\n$1\r\na\r\n"))
+	f.Add([]byte("*1\r\n$0\r\n\r\n*0\r\n"))
+	f.Add([]byte("*1\r\n$-1\r\n"))
+
+	f.Fuzz(func(t *testing.T, in []byte) {
+		args, err := NewReader(bytes.NewReader(in)).ReadCommand()
+		if err != nil {
+			return
+		}
+
+		// whatever we parsed should survive being written and read again
+		var buf bytes.Buffer
+		w := NewWriter(&buf)
+		w.Array(len(args))
+		for _, a := range args {
+			w.Bulk(a)
+		}
+		w.Flush()
+
+		again, err := NewReader(&buf).ReadCommand()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(again) != len(args) {
+			t.Fatalf("got %d args, want %d", len(again), len(args))
+		}
+		for i := range args {
+			if !bytes.Equal(args[i], again[i]) {
+				t.Fatalf("arg %d: got %q, want %q", i, again[i], args[i])
+			}
+		}
+	})
 }

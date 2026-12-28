@@ -9,6 +9,11 @@ import (
 	"strconv"
 )
 
+const (
+	maxArgs    = 1 << 20
+	maxCommand = 64 << 20
+)
+
 var ErrProtocol = errors.New("Protocol error")
 
 type Reader struct {
@@ -22,27 +27,30 @@ func NewReader(r io.Reader) *Reader {
 // ReadCommand blocks until a full command is here. io.EOF means the client
 // left between commands, io.ErrUnexpectedEOF means it left in the middle.
 func (r *Reader) ReadCommand() ([][]byte, error) {
-	n, err := r.readLen('*')
+	n, err := r.readLen('*', maxArgs)
 	if err != nil {
 		return nil, err
 	}
 
+	// not allocating n slots here, client can claim a million and send nothing
 	var args [][]byte
+	left := maxCommand
 	for range n {
-		arg, err := r.readBulk()
+		arg, err := r.readBulk(left)
 		if err == io.EOF {
 			err = io.ErrUnexpectedEOF
 		}
 		if err != nil {
 			return nil, err
 		}
+		left -= len(arg)
 		args = append(args, arg)
 	}
 	return args, nil
 }
 
-func (r *Reader) readBulk() ([]byte, error) {
-	n, err := r.readLen('$')
+func (r *Reader) readBulk(max int) ([]byte, error) {
+	n, err := r.readLen('$', max)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +65,7 @@ func (r *Reader) readBulk() ([]byte, error) {
 	return buf[:n:n], nil
 }
 
-func (r *Reader) readLen(kind byte) (int, error) {
+func (r *Reader) readLen(kind byte, max int) (int, error) {
 	line, err := r.r.ReadSlice('\n')
 	if err == bufio.ErrBufferFull {
 		return 0, fmt.Errorf("%w: line too long", ErrProtocol)
@@ -79,6 +87,9 @@ func (r *Reader) readLen(kind byte) (int, error) {
 	n, err := strconv.Atoi(string(num))
 	if err != nil || n < 0 {
 		return 0, fmt.Errorf("%w: invalid length", ErrProtocol)
+	}
+	if n > max {
+		return 0, fmt.Errorf("%w: command too big", ErrProtocol)
 	}
 	return n, nil
 }
