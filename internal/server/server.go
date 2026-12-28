@@ -4,11 +4,17 @@ import (
 	"errors"
 	"log"
 	"net"
+	"sync"
 	"time"
 )
 
 type Server struct {
 	ln net.Listener
+	wg sync.WaitGroup
+
+	mu     sync.Mutex
+	conns  map[net.Conn]struct{}
+	closed bool
 }
 
 func Listen(addr string) (*Server, error) {
@@ -16,18 +22,18 @@ func Listen(addr string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{ln: ln}, nil
+	return &Server{ln: ln, conns: make(map[net.Conn]struct{})}, nil
 }
 
 func (s *Server) Addr() net.Addr {
 	return s.ln.Addr()
 }
 
-func (s *Server) Serve() error {
+func (s *Server) Serve() {
 	for {
 		conn, err := s.ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
-			return nil
+			return
 		}
 		if err != nil {
 			// usually too many open files, wait a bit and try again
@@ -35,10 +41,49 @@ func (s *Server) Serve() error {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
-		go s.handle(conn)
+		if !s.add(conn) {
+			conn.Close()
+			return
+		}
+		go func() {
+			defer s.remove(conn)
+			s.handle(conn)
+		}()
 	}
 }
 
+// Close stops taking new clients and waits for the current ones to finish
+// the commands they already sent.
 func (s *Server) Close() error {
-	return s.ln.Close()
+	s.mu.Lock()
+	s.closed = true
+	err := s.ln.Close()
+	now := time.Now()
+	for conn := range s.conns {
+		conn.SetReadDeadline(now)
+		// dont wait forever for a client that stopped reading
+		conn.SetWriteDeadline(now.Add(time.Second))
+	}
+	s.mu.Unlock()
+
+	s.wg.Wait()
+	return err
+}
+
+func (s *Server) add(conn net.Conn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.conns[conn] = struct{}{}
+	s.wg.Add(1)
+	return true
+}
+
+func (s *Server) remove(conn net.Conn) {
+	s.mu.Lock()
+	delete(s.conns, conn)
+	s.mu.Unlock()
+	s.wg.Done()
 }

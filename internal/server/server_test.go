@@ -81,3 +81,33 @@ func TestBadProtocolCloses(t *testing.T) {
 		t.Fatalf("got %v, want EOF", err)
 	}
 }
+
+func TestCloseWithOpenClients(t *testing.T) {
+	s, err := Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Serve()
+
+	conn := dial(t, s.Addr().String())
+	check(t, conn, ping, "+PONG\r\n")
+
+	done := make(chan error, 1)
+	go func() { done <- s.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("close is stuck")
+	}
+
+	if _, err := conn.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("got %v, want EOF", err)
+	}
+	if c, err := net.Dial("tcp", s.Addr().String()); err == nil {
+		c.Close()
+		t.Fatal("still accepting clients")
+	}
+}

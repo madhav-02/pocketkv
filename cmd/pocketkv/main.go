@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"net"
+	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 
 	"github.com/madhav-02/pocketkv/internal/server"
 )
@@ -20,7 +24,13 @@ func main() {
 	}
 	log.Println("listening on", s.Addr())
 
-	if err := s.Serve(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go s.Serve()
+	<-ctx.Done()
+	stop() // second ctrl+c kills it right away
+
+	log.Println("shutting down")
+	if err := s.Close(); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 
 	"github.com/madhav-02/pocketkv/internal/resp"
 )
@@ -22,7 +23,7 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		if err != nil {
-			if err != io.EOF {
+			if err != io.EOF && !errors.Is(err, os.ErrDeadlineExceeded) {
 				log.Println("client", conn.RemoteAddr(), err)
 			}
 			return
