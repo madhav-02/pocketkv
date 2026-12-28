@@ -1,4 +1,4 @@
-/pocketkv
+/bin/
 *.aof
 *.test
 .DS_Store
