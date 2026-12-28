@@ -29,23 +29,55 @@ func dial(t *testing.T, addr string) net.Conn {
 	return conn
 }
 
-func TestEchoManyClients(t *testing.T) {
+func check(t *testing.T, conn net.Conn, in, want string) {
+	t.Helper()
+	if _, err := io.WriteString(conn, in); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, len(want))
+	if n, err := io.ReadFull(conn, buf); err != nil {
+		t.Fatalf("%q: got %q, %v", in, buf[:n], err)
+	}
+	if string(buf) != want {
+		t.Fatalf("%q: got %q, want %q", in, buf, want)
+	}
+}
+
+const ping = "*1\r\n$4\r\nPING\r\n"
+
+func TestManyClients(t *testing.T) {
 	addr := startServer(t)
 
 	// first one stays idle, it shouldnt block the second
 	idle := dial(t, addr)
 	busy := dial(t, addr)
+	check(t, busy, ping, "+PONG\r\n")
+	check(t, idle, ping, "+PONG\r\n")
+}
 
-	for _, conn := range []net.Conn{busy, idle} {
-		if _, err := conn.Write([]byte("hello")); err != nil {
-			t.Fatal(err)
-		}
-		buf := make([]byte, 5)
-		if _, err := io.ReadFull(conn, buf); err != nil {
-			t.Fatal(err)
-		}
-		if string(buf) != "hello" {
-			t.Fatalf("got %q", buf)
-		}
+func TestBasicCommands(t *testing.T) {
+	conn := dial(t, startServer(t))
+
+	check(t, conn, "*2\r\n$4\r\nping\r\n$2\r\nhi\r\n", "$2\r\nhi\r\n")
+	check(t, conn, "*2\r\n$4\r\nEcho\r\n$2\r\nhi\r\n", "$2\r\nhi\r\n")
+	check(t, conn, "*1\r\n$4\r\nECHO\r\n", "-ERR wrong number of arguments for 'echo' command\r\n")
+	check(t, conn, "*1\r\n$4\r\nNOPE\r\n", "-ERR unknown command 'nope'\r\n")
+	check(t, conn, "*0\r\n"+ping, "+PONG\r\n")
+}
+
+func TestPipeline(t *testing.T) {
+	conn := dial(t, startServer(t))
+
+	// the half command at the end should not hold back the first two replies
+	check(t, conn, ping+ping+"*1\r\n$4\r\nPI", "+PONG\r\n+PONG\r\n")
+	check(t, conn, "NG\r\n", "+PONG\r\n")
+}
+
+func TestBadProtocolCloses(t *testing.T) {
+	conn := dial(t, startServer(t))
+
+	check(t, conn, "hello\r\n", "-ERR Protocol error: expected '*', got 'h'\r\n")
+	if _, err := conn.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("got %v, want EOF", err)
 	}
 }
