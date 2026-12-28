@@ -67,7 +67,7 @@ func addTo(db *store.Store, key string, delta int64, w *resp.Writer) {
 		return
 	}
 	n += delta
-	db.Set(key, strconv.AppendInt(nil, n, 10))
+	db.Update(key, strconv.AppendInt(nil, n, 10))
 	w.Int(n)
 }
 
