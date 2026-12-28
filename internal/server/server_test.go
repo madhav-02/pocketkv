@@ -1,8 +1,10 @@
 package server
 
 import (
+	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,7 +45,7 @@ func check(t *testing.T, conn net.Conn, in, want string) {
 	}
 }
 
-const ping = "*1\r\n$4\r\nPING\r\n"
+const pingCmd = "*1\r\n$4\r\nPING\r\n"
 
 func TestManyClients(t *testing.T) {
 	addr := startServer(t)
@@ -51,8 +53,8 @@ func TestManyClients(t *testing.T) {
 	// first one stays idle, it shouldnt block the second
 	idle := dial(t, addr)
 	busy := dial(t, addr)
-	check(t, busy, ping, "+PONG\r\n")
-	check(t, idle, ping, "+PONG\r\n")
+	check(t, busy, pingCmd, "+PONG\r\n")
+	check(t, idle, pingCmd, "+PONG\r\n")
 }
 
 func TestBasicCommands(t *testing.T) {
@@ -62,14 +64,14 @@ func TestBasicCommands(t *testing.T) {
 	check(t, conn, "*2\r\n$4\r\nEcho\r\n$2\r\nhi\r\n", "$2\r\nhi\r\n")
 	check(t, conn, "*1\r\n$4\r\nECHO\r\n", "-ERR wrong number of arguments for 'echo' command\r\n")
 	check(t, conn, "*1\r\n$4\r\nNOPE\r\n", "-ERR unknown command 'nope'\r\n")
-	check(t, conn, "*0\r\n"+ping, "+PONG\r\n")
+	check(t, conn, "*0\r\n"+pingCmd, "+PONG\r\n")
 }
 
 func TestPipeline(t *testing.T) {
 	conn := dial(t, startServer(t))
 
 	// the half command at the end should not hold back the first two replies
-	check(t, conn, ping+ping+"*1\r\n$4\r\nPI", "+PONG\r\n+PONG\r\n")
+	check(t, conn, pingCmd+pingCmd+"*1\r\n$4\r\nPI", "+PONG\r\n+PONG\r\n")
 	check(t, conn, "NG\r\n", "+PONG\r\n")
 }
 
@@ -90,7 +92,7 @@ func TestCloseWithOpenClients(t *testing.T) {
 	go s.Serve()
 
 	conn := dial(t, s.Addr().String())
-	check(t, conn, ping, "+PONG\r\n")
+	check(t, conn, pingCmd, "+PONG\r\n")
 
 	done := make(chan error, 1)
 	go func() { done <- s.Close() }()
@@ -110,4 +112,26 @@ func TestCloseWithOpenClients(t *testing.T) {
 		c.Close()
 		t.Fatal("still accepting clients")
 	}
+}
+
+func TestSlowClientDoesntBlockOthers(t *testing.T) {
+	addr := startServer(t)
+
+	// asks for a lot of data but never reads any of it
+	slow := dial(t, addr)
+	big := strings.Repeat("x", 1<<20)
+	echo := fmt.Sprintf("*2\r\n$4\r\nECHO\r\n$%d\r\n%s\r\n", len(big), big)
+	stuck := make(chan struct{})
+	go func() {
+		defer close(stuck)
+		slow.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+		for {
+			if _, err := io.WriteString(slow, echo); err != nil {
+				return
+			}
+		}
+	}()
+	<-stuck
+
+	check(t, dial(t, addr), pingCmd, "+PONG\r\n")
 }
