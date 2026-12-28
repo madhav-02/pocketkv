@@ -24,3 +24,7 @@ func (s *Store) Del(key string) bool {
 	delete(s.data, key)
 	return ok
 }
+
+func (s *Store) Len() int {
+	return len(s.data)
+}

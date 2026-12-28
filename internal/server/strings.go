@@ -1,6 +1,9 @@
 package server
 
 import (
+	"math"
+	"strconv"
+
 	"github.com/madhav-02/pocketkv/internal/resp"
 	"github.com/madhav-02/pocketkv/internal/store"
 )
@@ -27,4 +30,33 @@ func del(db *store.Store, args [][]byte, w *resp.Writer) {
 		}
 	}
 	w.Int(n)
+}
+
+func incr(db *store.Store, args [][]byte, w *resp.Writer) {
+	addTo(db, string(args[0]), 1, w)
+}
+
+func addTo(db *store.Store, key string, delta int64, w *resp.Writer) {
+	var n int64
+	if val, ok := db.Get(key); ok {
+		var err error
+		n, err = strconv.ParseInt(string(val), 10, 64)
+		// ParseInt is fine with "+5" and "007" but redis isnt
+		if err != nil || strconv.FormatInt(n, 10) != string(val) {
+			w.Error("ERR value is not an integer or out of range")
+			return
+		}
+	}
+
+	if (delta > 0 && n > math.MaxInt64-delta) || (delta < 0 && n < math.MinInt64-delta) {
+		w.Error("ERR increment or decrement would overflow")
+		return
+	}
+	n += delta
+	db.Set(key, strconv.AppendInt(nil, n, 10))
+	w.Int(n)
+}
+
+func dbsize(db *store.Store, _ [][]byte, w *resp.Writer) {
+	w.Int(int64(db.Len()))
 }
