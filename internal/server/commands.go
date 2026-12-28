@@ -21,6 +21,11 @@ var commands = map[string]command{
 	"del":    {1, -1, del},
 	"incr":   {1, 1, incr},
 	"dbsize": {0, 0, dbsize},
+
+	"command": {0, -1, commandInfo},
+	"config":  {1, -1, config},
+	"client":  {1, -1, client},
+	"select":  {1, 1, selectDB},
 }
 
 func run(db *store.Store, args [][]byte, w *resp.Writer) {
