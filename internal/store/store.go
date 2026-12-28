@@ -59,6 +59,27 @@ func (s *Store) ExpireAt(key string, at int64) bool {
 	return true
 }
 
+// ExpiresAt returns 0 if the key never expires.
+func (s *Store) ExpiresAt(key string) (int64, bool) {
+	e, ok := s.lookup(key)
+	return e.expiresAt, ok
+}
+
+// Persist returns false if there was no expiry to remove.
+func (s *Store) Persist(key string) bool {
+	e, ok := s.lookup(key)
+	if !ok || e.expiresAt == 0 {
+		return false
+	}
+	e.expiresAt = 0
+	s.data[key] = e
+	return true
+}
+
+func (s *Store) Now() int64 {
+	return s.now()
+}
+
 // Len can include expired keys that nobody touched yet.
 func (s *Store) Len() int {
 	return len(s.data)

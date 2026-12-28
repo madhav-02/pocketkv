@@ -24,6 +24,11 @@ var commands = map[string]command{
 	"exists": {1, -1, exists},
 	"dbsize": {0, 0, dbsize},
 
+	"expire":    {2, 2, expire},
+	"pexpireat": {2, 2, pexpireat},
+	"ttl":       {1, 1, ttl},
+	"persist":   {1, 1, persist},
+
 	"command": {0, -1, commandInfo},
 	"config":  {1, -1, config},
 	"client":  {1, -1, client},

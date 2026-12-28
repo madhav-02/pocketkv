@@ -53,11 +53,8 @@ func decr(db *store.Store, args [][]byte, w *resp.Writer) {
 func addTo(db *store.Store, key string, delta int64, w *resp.Writer) {
 	var n int64
 	if val, ok := db.Get(key); ok {
-		var err error
-		n, err = strconv.ParseInt(string(val), 10, 64)
-		// ParseInt is fine with "+5" and "007" but redis isnt
-		if err != nil || strconv.FormatInt(n, 10) != string(val) {
-			w.Error("ERR value is not an integer or out of range")
+		if n, ok = parseInt(val); !ok {
+			w.Error(notInt)
 			return
 		}
 	}
@@ -69,6 +66,17 @@ func addTo(db *store.Store, key string, delta int64, w *resp.Writer) {
 	n += delta
 	db.Update(key, strconv.AppendInt(nil, n, 10))
 	w.Int(n)
+}
+
+const notInt = "ERR value is not an integer or out of range"
+
+func parseInt(b []byte) (int64, bool) {
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	// ParseInt is fine with "+5" and "007" but redis isnt
+	if err != nil || strconv.FormatInt(n, 10) != string(b) {
+		return 0, false
+	}
+	return n, true
 }
 
 func dbsize(db *store.Store, _ [][]byte, w *resp.Writer) {
