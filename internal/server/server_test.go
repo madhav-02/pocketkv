@@ -47,6 +47,14 @@ func check(t *testing.T, conn net.Conn, in, want string) {
 
 const pingCmd = "*1\r\n$4\r\nPING\r\n"
 
+func cmd(args ...string) string {
+	s := fmt.Sprintf("*%d\r\n", len(args))
+	for _, a := range args {
+		s += fmt.Sprintf("$%d\r\n%s\r\n", len(a), a)
+	}
+	return s
+}
+
 func TestManyClients(t *testing.T) {
 	addr := startServer(t)
 

@@ -1,6 +1,9 @@
 package server
 
-import "github.com/madhav-02/pocketkv/internal/resp"
+import (
+	"github.com/madhav-02/pocketkv/internal/resp"
+	"github.com/madhav-02/pocketkv/internal/store"
+)
 
 type request struct {
 	args [][]byte
@@ -13,8 +16,9 @@ type request struct {
 // would block everybody.
 func (s *Server) execute() {
 	defer close(s.stopped)
+	db := store.New()
 	for req := range s.requests {
-		run(req.args, req.w)
+		run(db, req.args, req.w)
 		req.done <- struct{}{}
 	}
 }

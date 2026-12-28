@@ -5,19 +5,23 @@ import (
 	"strings"
 
 	"github.com/madhav-02/pocketkv/internal/resp"
+	"github.com/madhav-02/pocketkv/internal/store"
 )
 
 type command struct {
 	min, max int // number of args without the name, max -1 is no limit
-	run      func(args [][]byte, w *resp.Writer)
+	run      func(db *store.Store, args [][]byte, w *resp.Writer)
 }
 
 var commands = map[string]command{
 	"ping": {0, 1, ping},
 	"echo": {1, 1, echo},
+	"set":  {2, 2, set},
+	"get":  {1, 1, get},
+	"del":  {1, -1, del},
 }
 
-func run(args [][]byte, w *resp.Writer) {
+func run(db *store.Store, args [][]byte, w *resp.Writer) {
 	name := strings.ToLower(string(args[0]))
 	args = args[1:]
 
@@ -30,10 +34,10 @@ func run(args [][]byte, w *resp.Writer) {
 		w.Error("ERR wrong number of arguments for '" + name + "' command")
 		return
 	}
-	cmd.run(args, w)
+	cmd.run(db, args, w)
 }
 
-func ping(args [][]byte, w *resp.Writer) {
+func ping(_ *store.Store, args [][]byte, w *resp.Writer) {
 	if len(args) == 0 {
 		w.Simple("PONG")
 		return
@@ -41,6 +45,6 @@ func ping(args [][]byte, w *resp.Writer) {
 	w.Bulk(args[0])
 }
 
-func echo(args [][]byte, w *resp.Writer) {
+func echo(_ *store.Store, args [][]byte, w *resp.Writer) {
 	w.Bulk(args[0])
 }
