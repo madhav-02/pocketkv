@@ -1,0 +1,4 @@
+/pocketkv
+*.aof
+*.test
+.DS_Store
