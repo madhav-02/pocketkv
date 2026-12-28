@@ -52,8 +52,8 @@ func (s *Server) Serve() {
 	}
 }
 
-// Close stops taking new clients and waits for the current ones to finish
-// the commands they already sent.
+// Close stops taking new clients and lets the current ones finish whatever
+// we already read from them. Anything still on the wire is dropped.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
