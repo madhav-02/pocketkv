@@ -10,11 +10,14 @@ import (
 	"github.com/madhav-02/pocketkv/internal/resp"
 )
 
+const flushAt = 64 << 10
+
 func (s *Server) handle(conn net.Conn) {
 	defer conn.Close()
 
 	w := resp.NewWriter(conn)
 	r := resp.NewReader(flushReader{conn, w})
+	done := make(chan struct{}, 1)
 	for {
 		args, err := r.ReadCommand()
 		if errors.Is(err, resp.ErrProtocol) {
@@ -28,8 +31,17 @@ func (s *Server) handle(conn net.Conn) {
 			}
 			return
 		}
-		if len(args) > 0 {
-			run(args, w)
+		if len(args) == 0 {
+			continue
+		}
+
+		s.requests <- request{args, w, done}
+		<-done
+
+		if w.Buffered() >= flushAt {
+			if err := w.Flush(); err != nil {
+				return
+			}
 		}
 	}
 }

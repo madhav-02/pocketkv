@@ -1,20 +1,21 @@
 package resp
 
 import (
-	"bufio"
 	"io"
 	"strconv"
 	"strings"
 )
 
-// Errors arent returned from each call, bufio remembers the first one
-// and Flush gives it back.
+const keepBuffer = 64 << 10
+
+// Writer keeps replies in memory, nothing goes to the network until Flush.
 type Writer struct {
-	w *bufio.Writer
+	dst io.Writer
+	buf []byte
 }
 
-func NewWriter(w io.Writer) *Writer {
-	return &Writer{w: bufio.NewWriter(w)}
+func NewWriter(dst io.Writer) *Writer {
+	return &Writer{dst: dst}
 }
 
 func (w *Writer) Simple(s string) {
@@ -31,8 +32,8 @@ func (w *Writer) Int(n int64) {
 
 func (w *Writer) Bulk(b []byte) {
 	w.line('$', strconv.Itoa(len(b)))
-	w.w.Write(b)
-	w.w.WriteString("\r\n")
+	w.buf = append(w.buf, b...)
+	w.buf = append(w.buf, "\r\n"...)
 }
 
 func (w *Writer) Null() {
@@ -43,15 +44,27 @@ func (w *Writer) Array(n int) {
 	w.line('*', strconv.Itoa(n))
 }
 
+func (w *Writer) Buffered() int {
+	return len(w.buf)
+}
+
 func (w *Writer) Flush() error {
-	return w.w.Flush()
+	if len(w.buf) == 0 {
+		return nil
+	}
+	_, err := w.dst.Write(w.buf)
+	w.buf = w.buf[:0]
+	if cap(w.buf) > keepBuffer {
+		w.buf = nil // one huge reply shouldnt hold memory forever
+	}
+	return err
 }
 
 var noNewlines = strings.NewReplacer("\r", " ", "\n", " ")
 
 func (w *Writer) line(kind byte, s string) {
-	w.w.WriteByte(kind)
+	w.buf = append(w.buf, kind)
 	// a newline in here would look like a second reply to the client
-	noNewlines.WriteString(w.w, s)
-	w.w.WriteString("\r\n")
+	w.buf = append(w.buf, noNewlines.Replace(s)...)
+	w.buf = append(w.buf, "\r\n"...)
 }

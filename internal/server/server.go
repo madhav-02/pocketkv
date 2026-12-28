@@ -12,6 +12,9 @@ type Server struct {
 	ln net.Listener
 	wg sync.WaitGroup
 
+	requests chan request
+	stopped  chan struct{}
+
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
 	closed bool
@@ -22,7 +25,14 @@ func Listen(addr string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{ln: ln, conns: make(map[net.Conn]struct{})}, nil
+	s := &Server{
+		ln:       ln,
+		requests: make(chan request),
+		stopped:  make(chan struct{}),
+		conns:    make(map[net.Conn]struct{}),
+	}
+	go s.execute()
+	return s, nil
 }
 
 func (s *Server) Addr() net.Addr {
@@ -56,6 +66,10 @@ func (s *Server) Serve() {
 // we already read from them. Anything still on the wire is dropped.
 func (s *Server) Close() error {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
 	s.closed = true
 	err := s.ln.Close()
 	now := time.Now()
@@ -67,6 +81,8 @@ func (s *Server) Close() error {
 	s.mu.Unlock()
 
 	s.wg.Wait()
+	close(s.requests)
+	<-s.stopped
 	return err
 }
 
