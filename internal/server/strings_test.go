@@ -65,3 +65,23 @@ func TestIncrFromManyClients(t *testing.T) {
 
 	check(t, dial(t, addr), cmd("GET", "n"), "$4\r\n2000\r\n")
 }
+
+func TestDecr(t *testing.T) {
+	conn := dial(t, startServer(t))
+
+	check(t, conn, cmd("DECR", "n"), ":-1\r\n")
+	check(t, conn, cmd("SET", "n", "10"), "+OK\r\n")
+	check(t, conn, cmd("DECR", "n"), ":9\r\n")
+	check(t, conn, cmd("SET", "n", "-9223372036854775808"), "+OK\r\n")
+	check(t, conn, cmd("DECR", "n"), "-ERR increment or decrement would overflow\r\n")
+}
+
+func TestExists(t *testing.T) {
+	conn := dial(t, startServer(t))
+
+	check(t, conn, cmd("EXISTS", "a"), ":0\r\n")
+	check(t, conn, cmd("SET", "a", ""), "+OK\r\n")
+	check(t, conn, cmd("EXISTS", "a", "a", "nope"), ":2\r\n")
+	check(t, conn, cmd("GET", "a"), "$0\r\n\r\n")
+	check(t, conn, cmd("EXISTS"), "-ERR wrong number of arguments for 'exists' command\r\n")
+}

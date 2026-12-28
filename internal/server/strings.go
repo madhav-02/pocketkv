@@ -32,8 +32,22 @@ func del(db *store.Store, args [][]byte, w *resp.Writer) {
 	w.Int(n)
 }
 
+func exists(db *store.Store, args [][]byte, w *resp.Writer) {
+	var n int64
+	for _, key := range args {
+		if _, ok := db.Get(string(key)); ok {
+			n++
+		}
+	}
+	w.Int(n)
+}
+
 func incr(db *store.Store, args [][]byte, w *resp.Writer) {
 	addTo(db, string(args[0]), 1, w)
+}
+
+func decr(db *store.Store, args [][]byte, w *resp.Writer) {
+	addTo(db, string(args[0]), -1, w)
 }
 
 func addTo(db *store.Store, key string, delta int64, w *resp.Writer) {

@@ -20,6 +20,8 @@ var commands = map[string]command{
 	"get":    {1, 1, get},
 	"del":    {1, -1, del},
 	"incr":   {1, 1, incr},
+	"decr":   {1, 1, decr},
+	"exists": {1, -1, exists},
 	"dbsize": {0, 0, dbsize},
 
 	"command": {0, -1, commandInfo},
