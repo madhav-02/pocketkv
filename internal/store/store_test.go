@@ -91,6 +91,7 @@ func TestExpiredKeyLooksMissing(t *testing.T) {
 		t.Error("brought an expired key back")
 	}
 	expired()
+	s.Get("a")
 	s.Update("a", []byte("2"))
 	if val, ok := s.Get("a"); !ok || string(val) != "2" {
 		t.Errorf("update should make a fresh key, got %q, %v", val, ok)
@@ -182,5 +183,23 @@ func TestShrinkKeepsExpiries(t *testing.T) {
 	}
 	if at, ok := s.ExpiresAt("later"); !ok || at != 9000 {
 		t.Fatalf("lost the expiry, got %d, %v", at, ok)
+	}
+}
+
+// INCR does a Get and then an Update, the key can expire right between them.
+func TestExpiresBetweenGetAndUpdate(t *testing.T) {
+	now := int64(1999)
+	s := newWithClock(&now)
+	s.Set("a", []byte("5"))
+	s.ExpireAt("a", 2000)
+
+	if _, ok := s.Get("a"); !ok {
+		t.Fatal("gone too early")
+	}
+	now = 2000
+	s.Update("a", []byte("6"))
+
+	if val, ok := s.Get("a"); ok {
+		t.Fatalf("lost its expiry, still have %q", val)
 	}
 }

@@ -38,9 +38,10 @@ func (s *Store) Set(key string, val []byte) {
 	delete(s.expires, key)
 }
 
-// Update is like Set but the expiry stays.
+// Update is like Set but the expiry stays. Call Get first. It doesnt check
+// the time again on purpose, if the key expired since that Get we would drop
+// the expiry and the new value would live forever.
 func (s *Store) Update(key string, val []byte) {
-	s.Get(key) // drops it first if its expired
 	s.data[key] = val
 }
 
