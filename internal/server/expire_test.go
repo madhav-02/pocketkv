@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bufio"
+	"io"
 	"strconv"
 	"testing"
 	"time"
@@ -60,4 +62,32 @@ func TestBadExpire(t *testing.T) {
 		check(t, conn, cmd("EXPIRE", "a", secs), "-ERR invalid expire time in 'expire' command\r\n")
 	}
 	check(t, conn, cmd("TTL", "a"), ":-1\r\n")
+}
+
+func TestCleanupWithoutReads(t *testing.T) {
+	conn := dial(t, startServer(t))
+
+	check(t, conn, cmd("SET", "keep", "1"), "+OK\r\n")
+	for i := range 200 {
+		check(t, conn, cmd("SET", "k"+strconv.Itoa(i), "1", "PX", "50"), "+OK\r\n")
+	}
+
+	// DBSIZE doesnt look at the keys, so only the cleanup can bring it down.
+	// It can leave a few behind for later so dont expect exactly 1 right away.
+	r := bufio.NewReader(conn)
+	last := ""
+	for range 40 {
+		time.Sleep(50 * time.Millisecond)
+		if _, err := io.WriteString(conn, cmd("DBSIZE")); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		if last, err = r.ReadString('\n'); err != nil {
+			t.Fatal(err)
+		}
+		if last == ":1\r\n" {
+			return
+		}
+	}
+	t.Fatalf("still %q keys", last)
 }

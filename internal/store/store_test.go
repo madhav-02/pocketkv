@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestSetGetDel(t *testing.T) {
 	s := New()
@@ -110,5 +113,74 @@ func TestSetClearsExpiryUpdateKeepsIt(t *testing.T) {
 	}
 	if _, ok := s.Get("update"); ok {
 		t.Error("update should keep the expiry")
+	}
+}
+
+func TestDeleteExpired(t *testing.T) {
+	now := int64(1000)
+	s := newWithClock(&now)
+	for i := range 100 {
+		s.Set(fmt.Sprint("old", i), nil)
+		s.ExpireAt(fmt.Sprint("old", i), 2000)
+	}
+	s.Set("later", nil)
+	s.ExpireAt("later", 9000)
+	s.Set("forever", nil)
+
+	if n := s.DeleteExpired(1000); n != 0 {
+		t.Fatalf("deleted %d keys too early", n)
+	}
+
+	now = 2000
+	if n := s.DeleteExpired(10); n < 9 || n > 10 {
+		t.Fatalf("looked at 10 keys but deleted %d", n)
+	}
+	s.DeleteExpired(1000)
+
+	if s.Len() != 2 || len(s.expires) != 1 {
+		t.Fatalf("%d keys and %d expiries left", s.Len(), len(s.expires))
+	}
+}
+
+func TestNoLeftoverExpiry(t *testing.T) {
+	now := int64(1000)
+	s := newWithClock(&now)
+
+	leave := map[string]func(){
+		"set":     func() { s.Set("a", nil) },
+		"del":     func() { s.Del("a") },
+		"persist": func() { s.Persist("a") },
+		"past":    func() { s.ExpireAt("a", 1) },
+		"read":    func() { now = 5000; s.Get("a") },
+	}
+	for name, f := range leave {
+		now = 1000
+		s.Set("a", nil)
+		s.ExpireAt("a", 2000)
+		f()
+		if len(s.expires) != 0 {
+			t.Errorf("%s left an expiry behind", name)
+		}
+	}
+}
+
+func TestShrinkKeepsExpiries(t *testing.T) {
+	now := int64(1000)
+	s := newWithClock(&now)
+	for i := range 5000 {
+		s.Set(fmt.Sprint(i), nil)
+		s.ExpireAt(fmt.Sprint(i), 2000)
+	}
+	s.Set("later", nil)
+	s.ExpireAt("later", 9000)
+
+	now = 2000
+	s.DeleteExpired(10000)
+	s.DeleteExpired(1)
+	if s.peak != 1 {
+		t.Fatalf("didnt shrink, peak is %d", s.peak)
+	}
+	if at, ok := s.ExpiresAt("later"); !ok || at != 9000 {
+		t.Fatalf("lost the expiry, got %d, %v", at, ok)
 	}
 }
