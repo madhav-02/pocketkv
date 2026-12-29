@@ -13,12 +13,20 @@ func expire(db *store.Store, args [][]byte, w *resp.Writer) {
 		w.Error(notInt)
 		return
 	}
-	now := db.Now()
-	if secs > (math.MaxInt64-now)/1000 || secs < math.MinInt64/1000 {
+	at, ok := expiryTime(db.Now(), secs, 1000)
+	if !ok {
 		w.Error("ERR invalid expire time in 'expire' command")
 		return
 	}
-	expireAt(db, args[0], now+secs*1000, w)
+	expireAt(db, args[0], at, w)
+}
+
+// expiryTime is now + n*unit in ms, false if it doesnt fit in an int64.
+func expiryTime(now, n, unit int64) (int64, bool) {
+	if n > (math.MaxInt64-now)/unit || n < math.MinInt64/unit {
+		return 0, false
+	}
+	return now + n*unit, true
 }
 
 func pexpireat(db *store.Store, args [][]byte, w *resp.Writer) {

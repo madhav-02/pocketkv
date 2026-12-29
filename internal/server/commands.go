@@ -16,7 +16,7 @@ type command struct {
 var commands = map[string]command{
 	"ping":   {0, 1, ping},
 	"echo":   {1, 1, echo},
-	"set":    {2, 2, set},
+	"set":    {2, -1, set},
 	"get":    {1, 1, get},
 	"del":    {1, -1, del},
 	"incr":   {1, 1, incr},

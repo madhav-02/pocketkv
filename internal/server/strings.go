@@ -3,13 +3,62 @@ package server
 import (
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/madhav-02/pocketkv/internal/resp"
 	"github.com/madhav-02/pocketkv/internal/store"
 )
 
 func set(db *store.Store, args [][]byte, w *resp.Writer) {
-	db.Set(string(args[0]), args[1])
+	key, val, opts := string(args[0]), args[1], args[2:]
+
+	var nx, xx bool
+	var ttl []byte
+	var unit int64 // ms in one ttl step, 0 when there is no ttl
+	for i := 0; i < len(opts); i++ {
+		opt := strings.ToLower(string(opts[i]))
+		switch {
+		case opt == "nx" && !xx:
+			nx = true
+		case opt == "xx" && !nx:
+			xx = true
+		case (opt == "ex" || opt == "px") && unit == 0 && i+1 < len(opts):
+			unit = 1
+			if opt == "ex" {
+				unit = 1000
+			}
+			i++
+			ttl = opts[i]
+		default:
+			w.Error("ERR syntax error")
+			return
+		}
+	}
+
+	var at int64
+	if unit != 0 {
+		n, ok := parseInt(ttl)
+		if !ok {
+			w.Error(notInt)
+			return
+		}
+		at, ok = expiryTime(db.Now(), n, unit)
+		if !ok || n <= 0 {
+			w.Error("ERR invalid expire time in 'set' command")
+			return
+		}
+	}
+
+	if nx || xx {
+		if _, exists := db.Get(key); exists == nx {
+			w.Null()
+			return
+		}
+	}
+	db.Set(key, val)
+	if at != 0 {
+		db.ExpireAt(key, at)
+	}
 	w.Simple("OK")
 }
 
