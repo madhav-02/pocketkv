@@ -25,6 +25,10 @@ type request struct {
 func (s *Server) execute() {
 	defer close(s.stopped)
 	db := store.New()
+	if s.log != nil {
+		db.SetJournal(s.log)
+	}
+	broken := false
 	tick := time.NewTicker(cleanEvery)
 	defer tick.Stop()
 
@@ -34,12 +38,35 @@ func (s *Server) execute() {
 			if !ok {
 				return
 			}
-			run(db, req.args, req.w)
+			if broken {
+				req.w.Error(logFailed)
+			} else if err := s.runAndLog(db, req); err != nil {
+				broken = true
+				s.failed <- err
+			}
 			req.done <- struct{}{}
 		case <-tick.C:
 			cleanup(db)
 		}
 	}
+}
+
+const logFailed = "ERR could not write to the log, server is stopping"
+
+func (s *Server) runAndLog(db *store.Store, req request) error {
+	before := req.w.Buffered()
+	run(db, req.args, req.w)
+	if s.log == nil {
+		return nil
+	}
+
+	err := s.log.Flush()
+	if err != nil {
+		// the reply is probably OK but its not on disk, so take it back
+		req.w.Truncate(before)
+		req.w.Error(logFailed)
+	}
+	return err
 }
 
 // cleanup checks a few random keys. If many of them were expired there are

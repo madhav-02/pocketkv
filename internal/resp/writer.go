@@ -48,6 +48,11 @@ func (w *Writer) Buffered() int {
 	return len(w.buf)
 }
 
+// Truncate drops replies after the first n bytes that are buffered.
+func (w *Writer) Truncate(n int) {
+	w.buf = w.buf[:n]
+}
+
 func (w *Writer) Flush() error {
 	if len(w.buf) == 0 {
 		return nil

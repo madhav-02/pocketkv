@@ -5,20 +5,42 @@ import (
 	"time"
 )
 
+// Journal gets told about every change. Expired keys are not reported, their
+// expiry time already was.
+type Journal interface {
+	Set(key string, val []byte, at int64)
+	Del(key string)
+	ExpireAt(key string, at int64)
+	Persist(key string)
+}
+
+type noJournal struct{}
+
+func (noJournal) Set(string, []byte, int64) {}
+func (noJournal) Del(string)                {}
+func (noJournal) ExpireAt(string, int64)    {}
+func (noJournal) Persist(string)            {}
+
 // Store is not safe for many goroutines, the server only uses it from one.
 type Store struct {
 	data    map[string][]byte
 	expires map[string]int64 // unix ms, only keys that have an expiry
 	peak    int              // biggest expires has been since the last shrink
-	now     func() int64     // tests replace this so they dont have to sleep
+	journal Journal
+	now     func() int64 // tests replace this so they dont have to sleep
 }
 
 func New() *Store {
 	return &Store{
 		data:    make(map[string][]byte),
 		expires: make(map[string]int64),
+		journal: noJournal{},
 		now:     func() int64 { return time.Now().UnixMilli() },
 	}
+}
+
+func (s *Store) SetJournal(j Journal) {
+	s.journal = j
 }
 
 // All reads go through here, so an expired key is never seen by anyone.
@@ -34,8 +56,18 @@ func (s *Store) Get(key string) ([]byte, bool) {
 // Set also removes any expiry the key had, same as redis. It keeps val as
 // it is, dont change it afterwards.
 func (s *Store) Set(key string, val []byte) {
+	s.SetUntil(key, val, 0)
+}
+
+// SetUntil takes unix time in ms, 0 means never expire.
+func (s *Store) SetUntil(key string, val []byte, at int64) {
 	s.data[key] = val
-	delete(s.expires, key)
+	if at == 0 {
+		delete(s.expires, key)
+	} else {
+		s.setExpiry(key, at)
+	}
+	s.journal.Set(key, val, at)
 }
 
 // Update is like Set but the expiry stays. Call Get first. It doesnt check
@@ -43,12 +75,16 @@ func (s *Store) Set(key string, val []byte) {
 // the expiry and the new value would live forever.
 func (s *Store) Update(key string, val []byte) {
 	s.data[key] = val
+	s.journal.Set(key, val, s.expires[key])
 }
 
 func (s *Store) Del(key string) bool {
-	_, ok := s.Get(key)
+	if _, ok := s.Get(key); !ok {
+		return false
+	}
 	s.remove(key)
-	return ok
+	s.journal.Del(key)
+	return true
 }
 
 // ExpireAt takes unix time in ms. A time in the past deletes the key now.
@@ -58,10 +94,11 @@ func (s *Store) ExpireAt(key string, at int64) bool {
 	}
 	if at <= s.now() {
 		s.remove(key)
+		s.journal.Del(key)
 		return true
 	}
-	s.expires[key] = at
-	s.peak = max(s.peak, len(s.expires))
+	s.setExpiry(key, at)
+	s.journal.ExpireAt(key, at)
 	return true
 }
 
@@ -77,6 +114,7 @@ func (s *Store) Persist(key string) bool {
 		return false
 	}
 	delete(s.expires, key)
+	s.journal.Persist(key)
 	return true
 }
 
@@ -119,6 +157,11 @@ func (s *Store) Now() int64 {
 // Len can include expired keys that are not cleaned up yet.
 func (s *Store) Len() int {
 	return len(s.data)
+}
+
+func (s *Store) setExpiry(key string, at int64) {
+	s.expires[key] = at
+	s.peak = max(s.peak, len(s.expires))
 }
 
 func (s *Store) remove(key string) {

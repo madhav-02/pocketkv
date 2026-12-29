@@ -6,29 +6,36 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/madhav-02/pocketkv/internal/aof"
 )
 
 type Server struct {
-	ln net.Listener
-	wg sync.WaitGroup
+	ln  net.Listener
+	log *aof.Log // nil if nothing should be saved
+	wg  sync.WaitGroup
 
 	requests chan request
 	stopped  chan struct{}
+	failed   chan error
 
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
 	closed bool
 }
 
-func Listen(addr string) (*Server, error) {
+// Listen takes over the log and closes it in Close.
+func Listen(addr string, l *aof.Log) (*Server, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{
 		ln:       ln,
+		log:      l,
 		requests: make(chan request),
 		stopped:  make(chan struct{}),
+		failed:   make(chan error, 1),
 		conns:    make(map[net.Conn]struct{}),
 	}
 	go s.execute()
@@ -37,6 +44,12 @@ func Listen(addr string) (*Server, error) {
 
 func (s *Server) Addr() net.Addr {
 	return s.ln.Addr()
+}
+
+// Failed gets an error if the log cant be written. The server refuses all
+// commands after that and should be closed.
+func (s *Server) Failed() <-chan error {
+	return s.failed
 }
 
 func (s *Server) Serve() {
@@ -83,6 +96,9 @@ func (s *Server) Close() error {
 	s.wg.Wait()
 	close(s.requests)
 	<-s.stopped
+	if s.log != nil {
+		err = errors.Join(err, s.log.Close())
+	}
 	return err
 }
 

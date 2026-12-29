@@ -55,10 +55,7 @@ func set(db *store.Store, args [][]byte, w *resp.Writer) {
 			return
 		}
 	}
-	db.Set(key, val)
-	if at != 0 {
-		db.ExpireAt(key, at)
-	}
+	db.SetUntil(key, val, at)
 	w.Simple("OK")
 }
 
