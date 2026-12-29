@@ -3,6 +3,8 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,7 +14,7 @@ import (
 func startWithLog(t *testing.T) (s *Server, l *aof.Log, path string) {
 	t.Helper()
 	path = filepath.Join(t.TempDir(), "test.aof")
-	l, err := aof.Open(path)
+	l, err := aof.Open(path, aof.SyncNo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,5 +86,45 @@ func TestLogFailureStopsServer(t *testing.T) {
 	case <-s.Failed():
 	case <-time.After(time.Second):
 		t.Fatal("nobody was told about it")
+	}
+}
+
+func TestManyClientsSyncAlways(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.aof")
+	l, err := aof.Open(path, aof.SyncAlways)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Listen("127.0.0.1:0", l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Serve()
+	defer s.Close()
+
+	var wg sync.WaitGroup
+	for range 10 {
+		conn := dial(t, s.Addr().String())
+		wg.Go(func() {
+			for range 10 {
+				if _, err := conn.Write([]byte(cmd("INCR", "n"))); err != nil {
+					t.Error(err)
+					return
+				}
+				if _, err := conn.Read(make([]byte, 64)); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+
+	want := ""
+	for i := range 100 {
+		want += cmd("SET", "n", strconv.Itoa(i+1))
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Errorf("log is missing something or out of order, %v\n%q", err, got)
 	}
 }

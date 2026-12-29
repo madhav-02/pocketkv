@@ -18,12 +18,17 @@ func main() {
 	host := flag.String("host", "127.0.0.1", "address to listen on")
 	port := flag.Int("port", 6379, "port to listen on")
 	aofPath := flag.String("aof", "", "file to log writes to, empty means dont save anything")
+	fsync := flag.String("fsync", "everysec", "when to force the log to disk: always, everysec or no")
 	flag.Parse()
+
+	mode, err := aof.ParseSyncMode(*fsync)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	var l *aof.Log
 	if *aofPath != "" {
-		var err error
-		if l, err = aof.Open(*aofPath); err != nil {
+		if l, err = aof.Open(*aofPath, mode); err != nil {
 			log.Fatal(err)
 		}
 	}

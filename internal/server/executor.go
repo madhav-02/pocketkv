@@ -8,9 +8,13 @@ import (
 )
 
 const (
+	maxBatch = 128
+
 	cleanEvery  = 100 * time.Millisecond
 	cleanBudget = 5 * time.Millisecond
 	cleanSample = 20
+
+	logFailed = "ERR could not write to the log, server is stopping"
 )
 
 type request struct {
@@ -28,43 +32,74 @@ func (s *Server) execute() {
 	if s.log != nil {
 		db.SetJournal(s.log)
 	}
-	broken := false
 	tick := time.NewTicker(cleanEvery)
 	defer tick.Stop()
 
+	batch := make([]request, 0, maxBatch)
+	broken := false
 	for {
+		var err error
 		select {
 		case req, ok := <-s.requests:
 			if !ok {
 				return
 			}
-			if broken {
-				req.w.Error(logFailed)
-			} else if err := s.runAndLog(db, req); err != nil {
-				broken = true
-				s.failed <- err
-			}
-			req.done <- struct{}{}
+			batch = s.addWaiting(append(batch, req))
+			err = s.runBatch(db, batch)
+			clear(batch)
+			batch = batch[:0]
 		case <-tick.C:
 			cleanup(db)
+			if s.log != nil {
+				err = s.log.Err()
+			}
+		}
+		if err != nil && !broken {
+			broken = true
+			s.failed <- err
 		}
 	}
 }
 
-const logFailed = "ERR could not write to the log, server is stopping"
+// addWaiting takes the requests that are already here, without waiting for
+// more. They can all share one disk sync.
+func (s *Server) addWaiting(batch []request) []request {
+	for len(batch) < maxBatch {
+		select {
+		case req := <-s.requests:
+			batch = append(batch, req)
+		default:
+			return batch
+		}
+	}
+	return batch
+}
 
-func (s *Server) runAndLog(db *store.Store, req request) error {
-	before := req.w.Buffered()
-	run(db, req.args, req.w)
-	if s.log == nil {
-		return nil
+// runBatch doesnt let any client see its reply until the log is written.
+func (s *Server) runBatch(db *store.Store, batch []request) error {
+	var err error
+	if s.log != nil {
+		err = s.log.Err()
 	}
 
-	err := s.log.Flush()
-	if err != nil {
-		// the reply is probably OK but its not on disk, so take it back
-		req.w.Truncate(before)
-		req.w.Error(logFailed)
+	var before [maxBatch]int
+	for i, req := range batch {
+		before[i] = req.w.Buffered()
+		if err == nil {
+			run(db, req.args, req.w)
+		}
+	}
+	if s.log != nil && err == nil {
+		err = s.log.Flush()
+	}
+
+	for i, req := range batch {
+		if err != nil {
+			// even a GET could have seen something that wasnt saved
+			req.w.Truncate(before[i])
+			req.w.Error(logFailed)
+		}
+		req.done <- struct{}{}
 	}
 	return err
 }
