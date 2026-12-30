@@ -19,6 +19,7 @@ var ErrProtocol = errors.New("Protocol error")
 type Reader struct {
 	r   *bufio.Reader
 	max int
+	pos int64
 }
 
 func NewReader(r io.Reader) *Reader {
@@ -28,6 +29,11 @@ func NewReader(r io.Reader) *Reader {
 // NewReaderLimit refuses commands with more than max bytes of arguments.
 func NewReaderLimit(r io.Reader, max int) *Reader {
 	return &Reader{r: bufio.NewReader(r), max: max}
+}
+
+// Pos is how many bytes the commands took so far.
+func (r *Reader) Pos() int64 {
+	return r.pos
 }
 
 // ReadCommand blocks until a full command is here. io.EOF means the client
@@ -65,6 +71,7 @@ func (r *Reader) readBulk(max int) ([]byte, error) {
 	if _, err := io.ReadFull(r.r, buf); err != nil {
 		return nil, err
 	}
+	r.pos += int64(len(buf))
 	if !bytes.HasSuffix(buf, []byte("\r\n")) {
 		return nil, fmt.Errorf("%w: string is longer than its length", ErrProtocol)
 	}
@@ -76,16 +83,18 @@ func (r *Reader) readLen(kind byte, max int) (int, error) {
 	if err == bufio.ErrBufferFull {
 		return 0, fmt.Errorf("%w: line too long", ErrProtocol)
 	}
+	// before the EOF check, garbage is garbage even if its cut off
+	if len(line) > 0 && line[0] != kind {
+		return 0, fmt.Errorf("%w: expected '%c', got %q", ErrProtocol, kind, line[0])
+	}
 	if err == io.EOF && len(line) > 0 {
 		return 0, io.ErrUnexpectedEOF
 	}
 	if err != nil {
 		return 0, err
 	}
+	r.pos += int64(len(line))
 
-	if line[0] != kind {
-		return 0, fmt.Errorf("%w: expected '%c', got %q", ErrProtocol, kind, line[0])
-	}
 	num, ok := bytes.CutSuffix(line[1:], []byte("\r\n"))
 	if !ok {
 		return 0, fmt.Errorf("%w: line should end with \\r\\n", ErrProtocol)

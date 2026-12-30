@@ -135,7 +135,7 @@ func TestRestart(t *testing.T) {
 	start := func() *Server {
 		t.Helper()
 		db := store.New()
-		if _, err := aof.Load(path, db.Restorer()); err != nil {
+		if _, _, err := aof.Load(path, db.Restorer()); err != nil {
 			t.Fatal(err)
 		}
 		l, err := aof.Open(path, aof.SyncNo)

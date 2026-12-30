@@ -32,9 +32,12 @@ func main() {
 	var l *aof.Log
 	if *aofPath != "" {
 		start := time.Now()
-		n, err := aof.Load(*aofPath, db.Restorer())
+		n, cut, err := aof.Load(*aofPath, db.Restorer())
 		if err != nil {
 			log.Fatal("cant load the log: ", err)
+		}
+		if cut > 0 {
+			log.Printf("last record was not complete, removed %d bytes", cut)
 		}
 		log.Printf("loaded %d changes in %v", n, time.Since(start).Round(time.Millisecond))
 		if l, err = aof.Open(*aofPath, mode); err != nil {
