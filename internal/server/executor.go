@@ -26,12 +26,8 @@ type request struct {
 // execute is the only goroutine that runs commands, thats why the data
 // needs no locks. It should never touch the network, one slow client
 // would block everybody.
-func (s *Server) execute() {
+func (s *Server) execute(db *store.Store) {
 	defer close(s.stopped)
-	db := store.New()
-	if s.log != nil {
-		db.SetJournal(s.log)
-	}
 	tick := time.NewTicker(cleanEvery)
 	defer tick.Stop()
 

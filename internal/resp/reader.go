@@ -11,17 +11,23 @@ import (
 
 const (
 	maxArgs    = 1 << 20
-	maxCommand = 64 << 20
+	MaxCommand = 64 << 20
 )
 
 var ErrProtocol = errors.New("Protocol error")
 
 type Reader struct {
-	r *bufio.Reader
+	r   *bufio.Reader
+	max int
 }
 
 func NewReader(r io.Reader) *Reader {
-	return &Reader{r: bufio.NewReader(r)}
+	return NewReaderLimit(r, MaxCommand)
+}
+
+// NewReaderLimit refuses commands with more than max bytes of arguments.
+func NewReaderLimit(r io.Reader, max int) *Reader {
+	return &Reader{r: bufio.NewReader(r), max: max}
 }
 
 // ReadCommand blocks until a full command is here. io.EOF means the client
@@ -34,7 +40,7 @@ func (r *Reader) ReadCommand() ([][]byte, error) {
 
 	// not allocating n slots here, client can claim a million and send nothing
 	var args [][]byte
-	left := maxCommand
+	left := r.max
 	for range n {
 		arg, err := r.readBulk(left)
 		if err == io.EOF {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/madhav-02/pocketkv/internal/aof"
+	"github.com/madhav-02/pocketkv/internal/store"
 )
 
 func startWithLog(t *testing.T) (s *Server, l *aof.Log, path string) {
@@ -18,7 +19,7 @@ func startWithLog(t *testing.T) (s *Server, l *aof.Log, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err = Listen("127.0.0.1:0", l)
+	s, err = Listen("127.0.0.1:0", store.New(), l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestManyClientsSyncAlways(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := Listen("127.0.0.1:0", l)
+	s, err := Listen("127.0.0.1:0", store.New(), l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,4 +128,58 @@ func TestManyClientsSyncAlways(t *testing.T) {
 	if got, err := os.ReadFile(path); err != nil || string(got) != want {
 		t.Errorf("log is missing something or out of order, %v\n%q", err, got)
 	}
+}
+
+func TestRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.aof")
+	start := func() *Server {
+		t.Helper()
+		db := store.New()
+		if _, err := aof.Load(path, db.Restorer()); err != nil {
+			t.Fatal(err)
+		}
+		l, err := aof.Open(path, aof.SyncNo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := Listen("127.0.0.1:0", db, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go s.Serve()
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+
+	s := start()
+	conn := dial(t, s.Addr().String())
+	check(t, conn, cmd("SET", "a", "1")+cmd("SET", "b", "2")+cmd("DEL", "b"), "+OK\r\n+OK\r\n:1\r\n")
+	check(t, conn, cmd("SET", "short", "x", "PX", "30")+cmd("SET", "long", "y", "EX", "100"), "+OK\r\n+OK\r\n")
+	s.Close()
+	size := fileSize(t, path)
+
+	time.Sleep(50 * time.Millisecond) // short expires while the server is off
+	s = start()
+	if got := fileSize(t, path); got != size {
+		t.Errorf("loading changed the log, %d bytes to %d", size, got)
+	}
+	conn = dial(t, s.Addr().String())
+	check(t, conn, cmd("GET", "a")+cmd("GET", "b")+cmd("GET", "short")+cmd("TTL", "long"),
+		"$1\r\n1\r\n$-1\r\n$-1\r\n:100\r\n")
+	check(t, conn, cmd("INCR", "a"), ":2\r\n")
+	s.Close()
+
+	// new writes have to land after the old ones
+	s = start()
+	conn = dial(t, s.Addr().String())
+	check(t, conn, cmd("GET", "a")+cmd("GET", "long"), "$1\r\n2\r\n$1\r\ny\r\n")
+}
+
+func fileSize(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Size()
 }

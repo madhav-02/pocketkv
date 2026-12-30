@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/madhav-02/pocketkv/internal/aof"
+	"github.com/madhav-02/pocketkv/internal/store"
 )
 
 type Server struct {
@@ -24,8 +25,9 @@ type Server struct {
 	closed bool
 }
 
-// Listen takes over the log and closes it in Close.
-func Listen(addr string, l *aof.Log) (*Server, error) {
+// Listen takes over the store and the log, dont use them after this. Close
+// also closes the log.
+func Listen(addr string, db *store.Store, l *aof.Log) (*Server, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
@@ -38,7 +40,10 @@ func Listen(addr string, l *aof.Log) (*Server, error) {
 		failed:   make(chan error, 1),
 		conns:    make(map[net.Conn]struct{}),
 	}
-	go s.execute()
+	if l != nil {
+		db.SetJournal(l)
+	}
+	go s.execute(db)
 	return s, nil
 }
 

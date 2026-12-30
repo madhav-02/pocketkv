@@ -9,9 +9,11 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/madhav-02/pocketkv/internal/aof"
 	"github.com/madhav-02/pocketkv/internal/server"
+	"github.com/madhav-02/pocketkv/internal/store"
 )
 
 func main() {
@@ -26,14 +28,21 @@ func main() {
 		log.Fatal(err)
 	}
 
+	db := store.New()
 	var l *aof.Log
 	if *aofPath != "" {
+		start := time.Now()
+		n, err := aof.Load(*aofPath, db.Restorer())
+		if err != nil {
+			log.Fatal("cant load the log: ", err)
+		}
+		log.Printf("loaded %d changes in %v", n, time.Since(start).Round(time.Millisecond))
 		if l, err = aof.Open(*aofPath, mode); err != nil {
 			log.Fatal(err)
 		}
 	}
 
-	s, err := server.Listen(net.JoinHostPort(*host, strconv.Itoa(*port)), l)
+	s, err := server.Listen(net.JoinHostPort(*host, strconv.Itoa(*port)), db, l)
 	if err != nil {
 		log.Fatal(err)
 	}
