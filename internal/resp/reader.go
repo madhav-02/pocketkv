@@ -12,6 +12,7 @@ import (
 const (
 	maxArgs    = 1 << 20
 	MaxCommand = 64 << 20
+	bufferSize = 16 << 10
 )
 
 var ErrProtocol = errors.New("Protocol error")
@@ -28,7 +29,7 @@ func NewReader(r io.Reader) *Reader {
 
 // NewReaderLimit refuses commands with more than max bytes of arguments.
 func NewReaderLimit(r io.Reader, max int) *Reader {
-	return &Reader{r: bufio.NewReader(r), max: max}
+	return &Reader{r: bufio.NewReaderSize(r, bufferSize), max: max}
 }
 
 // Pos is how many bytes the commands took so far.

@@ -65,7 +65,7 @@ func TestReadBadInput(t *testing.T) {
 		"*1\r\n:3\r\n",
 		"*1\r\n$-1\r\n",
 		"*1\r\n$3\r\nGETxx",
-		"*" + strings.Repeat("1", 10000),
+		"*" + strings.Repeat("1", 2*bufferSize),
 		"*1048577\r\n",
 		"*1\r\n$67108865\r\n",
 		"*1\r\n$9223372036854775807\r\n",

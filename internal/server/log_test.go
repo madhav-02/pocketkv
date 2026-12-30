@@ -80,8 +80,8 @@ func TestLogFailureStopsServer(t *testing.T) {
 	check(t, conn, cmd("SET", "a", "1"), "+OK\r\n")
 
 	l.Close() // next write will fail
-	// PING before it was fine, only the SET should turn into an error
-	check(t, conn, pingCmd+cmd("SET", "a", "2"), "+PONG\r\n-"+logFailed+"\r\n")
+	// they run together, so the PING gets the error too
+	check(t, conn, pingCmd+cmd("SET", "a", "2"), "-"+logFailed+"\r\n-"+logFailed+"\r\n")
 	check(t, conn, cmd("GET", "a"), "-"+logFailed+"\r\n")
 
 	select {

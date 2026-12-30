@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	maxBatch = 128
+	maxBatch = 1024 // commands
 
 	cleanEvery  = 100 * time.Millisecond
 	cleanBudget = 5 * time.Millisecond
@@ -17,10 +17,14 @@ const (
 	logFailed = "ERR could not write to the log, server is stopping"
 )
 
+// request is one or more commands from the same client.
 type request struct {
-	args [][]byte
+	cmds [][][]byte
 	w    *resp.Writer
-	done chan struct{}
+	done chan int // gets how many of cmds are finished
+
+	before int // size of w at the start
+	ran    int
 }
 
 // execute is the only goroutine that runs commands, thats why the data
@@ -31,7 +35,7 @@ func (s *Server) execute(db *store.Store) {
 	tick := time.NewTicker(cleanEvery)
 	defer tick.Stop()
 
-	batch := make([]request, 0, maxBatch)
+	var batch []request
 	broken := false
 	for {
 		var err error
@@ -60,10 +64,11 @@ func (s *Server) execute(db *store.Store) {
 // addWaiting takes the requests that are already here, without waiting for
 // more. They can all share one disk sync.
 func (s *Server) addWaiting(batch []request) []request {
-	for len(batch) < maxBatch {
+	for n := len(batch[0].cmds); n < maxBatch; {
 		select {
 		case req := <-s.requests:
 			batch = append(batch, req)
+			n += len(req.cmds)
 		default:
 			return batch
 		}
@@ -78,26 +83,46 @@ func (s *Server) runBatch(db *store.Store, batch []request) error {
 		err = s.log.Err()
 	}
 
-	var before [maxBatch]int
-	for i, req := range batch {
-		before[i] = req.w.Buffered()
+	for i := range batch {
+		batch[i].before = batch[i].w.Buffered()
 		if err == nil {
-			run(db, req.args, req.w)
+			batch[i].run(db)
 		}
 	}
 	if s.log != nil && err == nil {
 		err = s.log.Flush()
 	}
 
-	for i, req := range batch {
+	for i := range batch {
+		req := &batch[i]
 		if err != nil {
-			// even a GET could have seen something that wasnt saved
-			req.w.Truncate(before[i])
-			req.w.Error(logFailed)
+			req.fail()
 		}
-		req.done <- struct{}{}
+		req.done <- req.ran
 	}
 	return err
+}
+
+// run stops early when there is a lot to send back, or a pipeline of big
+// GETs would fill up the memory. The client sends the rest again.
+func (r *request) run(db *store.Store) {
+	for _, args := range r.cmds {
+		run(db, args, r.w)
+		r.ran++
+		if r.w.Buffered() >= flushAt {
+			return
+		}
+	}
+}
+
+// fail replaces all replies with an error, even a GET could have seen
+// something that wasnt saved.
+func (r *request) fail() {
+	r.w.Truncate(r.before)
+	for range r.cmds {
+		r.w.Error(logFailed)
+	}
+	r.ran = len(r.cmds)
 }
 
 // cleanup checks a few random keys. If many of them were expired there are

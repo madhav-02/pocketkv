@@ -42,6 +42,7 @@ for round in $(seq "$rounds"); do
 			start $server $mode
 			if [ $mode = always ]; then
 				bench $server $mode 1 50000 set
+				bench $server $mode 16 300000 set
 			else
 				bench $server $mode 1 300000 set,get,incr
 				bench $server $mode 16 2000000 set,get,incr
