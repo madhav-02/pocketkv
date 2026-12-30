@@ -15,11 +15,12 @@ import (
 func startWithLog(t *testing.T) (s *Server, l *aof.Log, path string) {
 	t.Helper()
 	path = filepath.Join(t.TempDir(), "test.aof")
-	l, err := aof.Open(path, aof.SyncNo)
+	db := store.New()
+	l, _, err := aof.Open(path, aof.SyncNo, db.Restorer())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err = Listen("127.0.0.1:0", store.New(), l)
+	s, err = Listen("127.0.0.1:0", db, l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +93,12 @@ func TestLogFailureStopsServer(t *testing.T) {
 
 func TestManyClientsSyncAlways(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.aof")
-	l, err := aof.Open(path, aof.SyncAlways)
+	db := store.New()
+	l, _, err := aof.Open(path, aof.SyncAlways, db.Restorer())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := Listen("127.0.0.1:0", store.New(), l)
+	s, err := Listen("127.0.0.1:0", db, l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,10 +137,7 @@ func TestRestart(t *testing.T) {
 	start := func() *Server {
 		t.Helper()
 		db := store.New()
-		if _, _, err := aof.Load(path, db.Restorer()); err != nil {
-			t.Fatal(err)
-		}
-		l, err := aof.Open(path, aof.SyncNo)
+		l, _, err := aof.Open(path, aof.SyncNo, db.Restorer())
 		if err != nil {
 			t.Fatal(err)
 		}

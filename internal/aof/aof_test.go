@@ -12,7 +12,7 @@ import (
 func TestLog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.aof")
 
-	l, err := Open(path, SyncAlways)
+	l, _, err := Open(path, SyncAlways, discard{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestLog(t *testing.T) {
 	}
 
 	// opening again should add to the end
-	l, err = Open(path, SyncAlways)
+	l, _, err = Open(path, SyncAlways, discard{})
 	if err != nil {
 		t.Fatal(err)
 	}

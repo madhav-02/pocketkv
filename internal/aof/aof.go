@@ -52,17 +52,31 @@ type Log struct {
 	err   error
 }
 
-func Open(path string, mode SyncMode) (*Log, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+// Open gives everything already in the log to t, new changes go after it.
+func Open(path string, mode SyncMode, t Target) (*Log, Loaded, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, Loaded{}, err
+	}
+	loaded, err := prepare(f, t)
+	if err != nil {
+		f.Close()
+		return nil, Loaded{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return newLog(f, mode, time.Second), loaded, nil
+}
+
+func prepare(f *os.File, t Target) (Loaded, error) {
+	// has to be first. The end of the log looks broken while another server
+	// is writing it, and load would cut it off
+	if err := lock(f); err != nil {
+		return Loaded{}, err
 	}
 	// a new file can disappear in a power cut if its folder isnt synced too
-	if err := syncDir(filepath.Dir(path)); err != nil {
-		f.Close()
-		return nil, err
+	if err := syncDir(filepath.Dir(f.Name())); err != nil {
+		return Loaded{}, err
 	}
-	return newLog(f, mode, time.Second), nil
+	return load(f, t)
 }
 
 func newLog(f file, mode SyncMode, every time.Duration) *Log {

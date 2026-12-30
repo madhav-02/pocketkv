@@ -23,34 +23,60 @@ func (r *recorder) Del(key string)                       { r.add("del %s", key) 
 func (r *recorder) ExpireAt(key string, at int64)        { r.add("expire %s %d", key, at) }
 func (r *recorder) Persist(key string)                   { r.add("persist %s", key) }
 
+func openAndClose(path string, to Target) (Loaded, error) {
+	l, loaded, err := Open(path, SyncNo, to)
+	if err != nil {
+		return loaded, err
+	}
+	return loaded, l.Close()
+}
+
 func TestLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.aof")
-	if n, _, err := Load(path, &recorder{}); n != 0 || err != nil {
-		t.Fatalf("no file should be ok, got %d, %v", n, err)
-	}
-
-	l, err := Open(path, SyncNo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, _, err := Load(path, &recorder{}); n != 0 || err != nil {
-		t.Fatalf("empty file should be ok, got %d, %v", n, err)
+	l, loaded, err := Open(path, SyncNo, &recorder{})
+	if err != nil || loaded != (Loaded{}) {
+		t.Fatalf("no file should be ok, got %v, %v", loaded, err)
 	}
 	l.Set("a", []byte("x\r\n\x00y"), 0)
 	l.Set("b", nil, 5000)
 	l.ExpireAt("a", 6000)
 	l.Persist("a")
 	l.Del("a")
-	if err := l.Flush(); err != nil {
+	if err := errors.Join(l.Flush(), l.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	r := &recorder{}
+	loaded, err = openAndClose(path, r)
+	want := []string{`set a "x\r\n\x00y" 0`, `set b "" 5000`, "expire a 6000", "persist a", "del a"}
+	if err != nil || loaded.Records != len(want) || !slices.Equal(r.got, want) {
+		t.Errorf("got %v, %v, %v", loaded, err, r.got)
+	}
+}
+
+func TestOnlyOneServerPerLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.aof")
+	l, _, err := Open(path, SyncNo, discard{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
 
-	r := &recorder{}
-	n, _, err := Load(path, r)
-	want := []string{`set a "x\r\n\x00y" 0`, `set b "" 5000`, "expire a 6000", "persist a", "del a"}
-	if err != nil || n != len(want) || !slices.Equal(r.got, want) {
-		t.Errorf("got %d, %v, %v", n, err, r.got)
+	// half a record, like the first server is in the middle of a write
+	const half = "*2\r\n$3\r\nDE"
+	if err := os.WriteFile(path, []byte(half), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openAndClose(path, discard{}); err == nil {
+		t.Fatal("second one should not be able to open it")
+	}
+	if got, _ := os.ReadFile(path); string(got) != half {
+		t.Errorf("second one changed the file to %q", got)
+	}
+
+	l.Close()
+	if _, err := openAndClose(path, discard{}); err != nil {
+		t.Errorf("nobody uses it anymore, got %v", err)
 	}
 }
 
@@ -74,12 +100,12 @@ func TestLoadBadRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := &recorder{}
-			n, _, err := Load(path, r)
+			_, err := openAndClose(path, r)
 			if err == nil || !strings.Contains(err.Error(), "record 2") {
 				t.Errorf("should say which record is bad, got %v", err)
 			}
-			if n != 1 || !slices.Equal(r.got, []string{"del a"}) {
-				t.Errorf("got %d, %v", n, r.got)
+			if !slices.Equal(r.got, []string{"del a"}) {
+				t.Errorf("got %v", r.got)
 			}
 			if got, _ := os.ReadFile(path); string(got) != good+bad+good {
 				t.Errorf("file was changed to %q", got)
@@ -110,24 +136,20 @@ func TestLoadCutOff(t *testing.T) {
 			want++
 		}
 
-		n, cut, err := Load(path, discard{})
-		if err != nil || n != want || cut != int64(size-good) {
-			t.Fatalf("%d bytes: got %d, %d, %v, want %d, %d", size, n, cut, err, want, size-good)
+		l, loaded, err := Open(path, SyncNo, discard{})
+		if err != nil || loaded != (Loaded{want, int64(size - good)}) {
+			t.Fatalf("%d bytes: got %v, %v, want %d, %d", size, loaded, err, want, size-good)
 		}
 
 		// the next write has to start clean
-		l, err := Open(path, SyncNo)
-		if err != nil {
-			t.Fatal(err)
-		}
 		l.Persist("z")
 		if err := errors.Join(l.Flush(), l.Close()); err != nil {
 			t.Fatal(err)
 		}
 		r := &recorder{}
-		n, cut, err = Load(path, r)
-		if err != nil || n != want+1 || cut != 0 || r.got[n-1] != "persist z" {
-			t.Fatalf("%d bytes, after a write: got %d, %d, %v, %v", size, n, cut, err, r.got)
+		loaded, err = openAndClose(path, r)
+		if err != nil || loaded != (Loaded{Records: want + 1}) || r.got[want] != "persist z" {
+			t.Fatalf("%d bytes, after a write: got %v, %v, %v", size, loaded, err, r.got)
 		}
 	}
 }
@@ -138,7 +160,7 @@ func TestLoadNotALog(t *testing.T) {
 	if err := os.WriteFile(path, []byte("buy milk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Load(path, discard{}); err == nil {
+	if _, err := openAndClose(path, discard{}); err == nil {
 		t.Error("should be an error")
 	}
 	if got, _ := os.ReadFile(path); string(got) != "buy milk" {
@@ -148,19 +170,18 @@ func TestLoadNotALog(t *testing.T) {
 
 func TestLoadBiggestValue(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.aof")
-	l, err := Open(path, SyncNo)
+	l, _, err := Open(path, SyncNo, discard{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
 	// biggest one a client can send with SET k v EX 1
 	size := resp.MaxCommand - len("SETkEX1")
 	l.Set("k", make([]byte, size), 4102444800000)
-	if err := l.Flush(); err != nil {
+	if err := errors.Join(l.Flush(), l.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if n, _, err := Load(path, discard{}); n != 1 || err != nil {
-		t.Errorf("got %d, %v", n, err)
+	if loaded, err := openAndClose(path, discard{}); loaded.Records != 1 || err != nil {
+		t.Errorf("got %v, %v", loaded, err)
 	}
 }
 

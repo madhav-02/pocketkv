@@ -63,8 +63,8 @@ type writer struct {
 	keys  int // keys 1 to this one got an OK
 }
 
-// run writes until the server is gone.
-func (w *writer) run(addr string) error {
+// run writes until the server is gone and calls saved after every OK.
+func (w *writer) run(addr string, saved func()) error {
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		return err
@@ -93,6 +93,7 @@ func (w *writer) run(addr string) error {
 			return fmt.Errorf("SET: got %q", line)
 		}
 		w.keys = next
+		saved()
 	}
 }
 
@@ -106,16 +107,14 @@ func (w *writer) check(addr string) error {
 	defer conn.Close()
 	r := bufio.NewReader(conn)
 
-	got := 0
-	if w.count > 0 {
-		if got, err = getInt(conn, r, w.counter()); err != nil {
-			return err
-		}
-		if got != w.count && got != w.count+1 {
-			return fmt.Errorf("writer %d: counter is %d, last reply was %d", w.id, got, w.count)
-		}
-		w.count = got
+	got, err := getInt(conn, r, w.counter())
+	if err != nil {
+		return err
 	}
+	if got != w.count && got != w.count+1 {
+		return fmt.Errorf("writer %d: counter is %d, last reply was %d", w.id, got, w.count)
+	}
+	w.count = got
 	for n := 1; n <= w.keys; n++ {
 		if got, err = getInt(conn, r, w.key(n)); err != nil {
 			return err
@@ -130,6 +129,7 @@ func (w *writer) check(addr string) error {
 func (w *writer) counter() string  { return fmt.Sprintf("count:%d", w.id) }
 func (w *writer) key(n int) string { return fmt.Sprintf("key:%d:%d", w.id, n) }
 
+// getInt returns 0 if the key isnt there.
 func getInt(conn net.Conn, r *bufio.Reader, key string) (n int, err error) {
 	fmt.Fprint(conn, command("GET", key))
 	size := 0
@@ -137,7 +137,7 @@ func getInt(conn net.Conn, r *bufio.Reader, key string) (n int, err error) {
 		return 0, fmt.Errorf("GET %s: %w", key, err)
 	}
 	if size < 0 {
-		return 0, fmt.Errorf("%s is lost", key)
+		return 0, nil
 	}
 	_, err = fmt.Fscanf(r, "%d\r\n", &n)
 	return n, err
@@ -165,18 +165,17 @@ func TestKill(t *testing.T) {
 
 			cmd, addr := startServer(t, path, fsync)
 			for round := range 5 {
-				before := total(writers)
 				server := cmd.Process
-				time.AfterFunc(time.Duration(20+rand.IntN(100))*time.Millisecond, func() {
-					server.Kill()
-				})
-				each(t, writers, func(w *writer) error { return w.run(addr) })
+				var once sync.Once
+				killSoon := func() {
+					once.Do(func() {
+						time.AfterFunc(time.Duration(rand.IntN(100))*time.Millisecond, func() { server.Kill() })
+					})
+				}
+				each(t, writers, func(w *writer) error { return w.run(addr, killSoon) })
 				cmd.Wait()
 				if got := cmd.ProcessState.String(); got != "signal: killed" {
 					t.Fatal("server stopped on its own: ", got)
-				}
-				if total(writers) == before {
-					t.Fatal("nothing was written before the kill")
 				}
 
 				cmd, addr = startServer(t, path, fsync)

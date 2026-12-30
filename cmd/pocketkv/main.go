@@ -32,17 +32,14 @@ func main() {
 	var l *aof.Log
 	if *aofPath != "" {
 		start := time.Now()
-		n, cut, err := aof.Load(*aofPath, db.Restorer())
-		if err != nil {
-			log.Fatal("cant load the log: ", err)
+		var loaded aof.Loaded
+		if l, loaded, err = aof.Open(*aofPath, mode, db.Restorer()); err != nil {
+			log.Fatal("cant open the log: ", err)
 		}
-		if cut > 0 {
-			log.Printf("last record was not complete, removed %d bytes", cut)
+		if loaded.Cut > 0 {
+			log.Printf("last record was not complete, removed %d bytes", loaded.Cut)
 		}
-		log.Printf("loaded %d changes in %v", n, time.Since(start).Round(time.Millisecond))
-		if l, err = aof.Open(*aofPath, mode); err != nil {
-			log.Fatal(err)
-		}
+		log.Printf("loaded %d changes in %v", loaded.Records, time.Since(start).Round(time.Millisecond))
 	}
 
 	s, err := server.Listen(net.JoinHostPort(*host, strconv.Itoa(*port)), db, l)

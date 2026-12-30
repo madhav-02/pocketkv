@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"regexp"
 	"strconv"
@@ -23,42 +22,37 @@ type Target interface {
 	Persist(key string)
 }
 
-// Load reads the whole log and returns how many changes were in it. No file
-// is fine, thats just the first start.
-//
-// A crash in the middle of a write leaves half a record at the end. That one
-// is removed from the file, or new writes would get glued to it. cut is how
-// many bytes it had. Anything else that looks wrong is an error and the file
-// is not touched.
-func Load(path string, to Target) (n int, cut int64, err error) {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, 0, nil
-	}
-	if err != nil {
-		return 0, 0, err
-	}
-	defer f.Close()
+// Loaded says what was in the log when it was opened.
+type Loaded struct {
+	Records int
+	Cut     int64 // bytes of a half written record that got removed
+}
 
+// load reads the whole log. A crash in the middle of a write leaves half a
+// record at the end. That one is removed from the file, or new writes would
+// get glued to it. Anything else that looks wrong is an error and the file is
+// not touched.
+func load(f *os.File, t Target) (Loaded, error) {
 	// a record can be a bit longer than the command it came from, EX 5
 	// turns into PXAT and a long number
 	r := resp.NewReaderLimit(bufio.NewReaderSize(f, 1<<20), resp.MaxCommand+100)
-	for ; ; n++ {
+	for n := 0; ; n++ {
 		end := r.Pos()
 		args, err := r.ReadCommand()
 		if err == io.EOF {
-			return n, 0, nil
+			return Loaded{Records: n}, nil
 		}
 		if err == io.ErrUnexpectedEOF {
+			var cut int64
 			if cut, err = cutTail(f, end); err == nil {
-				return n, cut, nil
+				return Loaded{Records: n, Cut: cut}, nil
 			}
 		}
 		if err == nil {
-			err = apply(to, args)
+			err = apply(t, args)
 		}
 		if err != nil {
-			return n, 0, fmt.Errorf("%s: record %d: %w", path, n+1, err)
+			return Loaded{}, fmt.Errorf("record %d: %w", n+1, err)
 		}
 	}
 }
@@ -83,7 +77,7 @@ func cutTail(f *os.File, end int64) (int64, error) {
 }
 
 // apply only knows the records that Log writes, not every command.
-func apply(to Target, args [][]byte) error {
+func apply(t Target, args [][]byte) error {
 	if len(args) < 2 {
 		return errors.New("too short")
 	}
@@ -91,23 +85,23 @@ func apply(to Target, args [][]byte) error {
 
 	switch {
 	case name == "SET" && len(args) == 3:
-		to.Set(key, args[2], 0)
+		t.Set(key, args[2], 0)
 	case name == "SET" && len(args) == 5 && string(args[3]) == "PXAT":
 		at, err := parseTime(args[4])
 		if err != nil {
 			return err
 		}
-		to.Set(key, args[2], at)
+		t.Set(key, args[2], at)
 	case name == "DEL" && len(args) == 2:
-		to.Del(key)
+		t.Del(key)
 	case name == "PEXPIREAT" && len(args) == 3:
 		at, err := parseTime(args[2])
 		if err != nil {
 			return err
 		}
-		to.ExpireAt(key, at)
+		t.ExpireAt(key, at)
 	case name == "PERSIST" && len(args) == 2:
-		to.Persist(key)
+		t.Persist(key)
 	default:
 		return fmt.Errorf("dont know %.20q with %d arguments", name, len(args)-1)
 	}
