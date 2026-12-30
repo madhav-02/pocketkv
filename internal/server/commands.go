@@ -36,12 +36,13 @@ var commands = map[string]command{
 }
 
 func run(db *store.Store, args [][]byte, w *resp.Writer) {
-	name := strings.ToLower(string(args[0]))
+	sent := string(args[0])
+	name := strings.ToLower(sent)
 	args = args[1:]
 
 	cmd, ok := commands[name]
 	if !ok {
-		w.Error(fmt.Sprintf("ERR unknown command '%.64s'", name))
+		w.Error(fmt.Sprintf("ERR unknown command '%.64s'", sent))
 		return
 	}
 	if len(args) < cmd.min || (cmd.max >= 0 && len(args) > cmd.max) {

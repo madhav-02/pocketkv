@@ -73,7 +73,7 @@ func TestBasicCommands(t *testing.T) {
 	check(t, conn, "*2\r\n$4\r\nping\r\n$2\r\nhi\r\n", "$2\r\nhi\r\n")
 	check(t, conn, "*2\r\n$4\r\nEcho\r\n$2\r\nhi\r\n", "$2\r\nhi\r\n")
 	check(t, conn, "*1\r\n$4\r\nECHO\r\n", "-ERR wrong number of arguments for 'echo' command\r\n")
-	check(t, conn, "*1\r\n$4\r\nNOPE\r\n", "-ERR unknown command 'nope'\r\n")
+	check(t, conn, "*1\r\n$4\r\nNOPE\r\n", "-ERR unknown command 'NOPE'\r\n")
 	check(t, conn, "*0\r\n"+pingCmd, "+PONG\r\n")
 }
 
